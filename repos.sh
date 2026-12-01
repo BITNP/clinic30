@@ -40,6 +40,7 @@ Commands:
   update   Fetch and fast-forward, skipping worktrees with local changes
   status   Show branch, ahead/behind, and dirty-file count
   install  Install dependencies and create missing local config files
+  check    Check required and optional workspace tools
 
 Repositories:
   clinic_admin_frontend      clinic-backend
@@ -267,12 +268,63 @@ install_repos() {
   return "$status"
 }
 
+check_tool() {
+  local kind=$1 cmd=$2 purpose=$3 path
+  if path=$(command -v "$cmd" 2>/dev/null); then
+    printf '  [ok]      %-10s %s (%s)\n' "$cmd" "$path" "$purpose"
+    return 0
+  fi
+  printf '  [missing] %-10s %s\n' "$cmd" "$purpose"
+  [[ $kind == required ]] && return 1
+  return 0
+}
+
+check_repos() {
+  local spec name status=0
+  local need_go=0 need_pnpm=0 need_npm=0 need_cargo=0 need_dotnet=0
+
+  for spec in "${targets[@]}"; do
+    name=${spec%%|*}
+    case $name in
+      clinic-backend|clinic-health-monitor|message-gateway) need_go=1 ;;
+      clinic_admin_frontend) need_pnpm=1 ;;
+      clinic_dingtalk_frontend|clinic_guest_test_frontend) need_npm=1 ;;
+      multimeter) need_cargo=1 ;;
+      clinic_proxy_dingtalk) need_dotnet=1 ;;
+    esac
+  done
+
+  info "Required tools:"
+  check_tool required git "repository management" || status=1
+  ((need_go)) && { check_tool required go "clinic-backend, clinic-health-monitor, message-gateway" || status=1; }
+  ((need_pnpm)) && { check_tool required pnpm "clinic_admin_frontend" || status=1; }
+  ((need_npm)) && { check_tool required npm "clinic_dingtalk_frontend, clinic_guest_test_frontend" || status=1; }
+  ((need_cargo)) && { check_tool required cargo "multimeter (Rust)" || status=1; }
+
+  if ((need_dotnet || ${#wanted[@]} == 0)); then
+    info "Optional tools:"
+    ((need_dotnet)) && check_tool optional dotnet "clinic_proxy_dingtalk restore"
+    if ((${#wanted[@]} == 0)); then
+      check_tool optional tmux "run.sh dev session"
+      check_tool optional lazygit "run.sh git panes"
+      check_tool optional pi "run.sh pi window"
+      check_tool optional rainfrog "run.sh database window"
+      check_tool optional docker "a.sh image packaging"
+      check_tool optional scp "a.sh server upload"
+      check_tool optional gh "b.sh release download"
+      check_tool optional aws "b.sh S3 publishing"
+    fi
+  fi
+
+  return "$status"
+}
+
 command=${1:-clone}
 if (($# > 0)); then
   shift
 fi
 case $command in
-  clone|update|status|install) ;;
+  clone|update|status|install|check) ;;
   -h|--help|help)
     usage
     exit 0
@@ -318,5 +370,6 @@ case $command in
   update) update_repos || rc=$? ;;
   status) status_repos ;;
   install) install_repos || rc=$? ;;
+  check) check_repos || rc=$? ;;
 esac
 exit "$rc"

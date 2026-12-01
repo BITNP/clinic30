@@ -68,6 +68,7 @@ Manage the workspace repositories (optionally pass one or more repository names 
 - `./repos.sh update [repo...]` — fetch and fast-forward clean worktrees
 - `./repos.sh status [repo...]` — show branch, ahead/behind counts, and dirty-file counts
 - `./repos.sh install [repo...]` — install dependencies and create missing local config files
+- `./repos.sh check [repo...]` — check required and optional workspace tools
 
 ### [`run.sh`](run.sh)
 
