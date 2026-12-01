@@ -5,6 +5,7 @@
 !/.gitignore
 !/.env.example
 !/AGENTS.md
+!/README.md
 !/SERVER.example.md
 !/a.sh
 !/b.sh
