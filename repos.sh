@@ -1,0 +1,309 @@
+#!/usr/bin/env bash
+# Clone, update, and prepare the clinic project repositories in this workspace.
+# Run ./repos.sh --help for the command list.
+set -euo pipefail
+
+root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+root=${CLINIC_ROOT:-$root}
+
+# name|url. Keep this list in sync with the agent documentation.
+repos=(
+  "clinic_admin_frontend|https://github.com/BITNP/clinic_admin_frontend.git"
+  "clinic-backend|https://github.com/BITNP/clinic-backend.git"
+  "clinic_dingtalk_frontend|https://github.com/BITNP/clinic_dingtalk_frontend.git"
+  "clinic_guest_test_frontend|https://github.com/BITNP/clinic_guest_test_frontend.git"
+  "clinic-health-monitor|https://github.com/BITNP/clinic-health-monitor.git"
+  "clinic_proxy_dingtalk|https://github.com/BITNP/clinic_proxy_dingtalk.git"
+  "message-gateway|https://github.com/BITNP/message-gateway.git"
+  "multimeter|https://github.com/Potato-Yao/multimeter.git"
+)
+
+die() {
+  printf '%s\n' "$*" >&2
+  exit 1
+}
+
+info() {
+  printf '%s\n' "$*"
+}
+
+is_git_repo() {
+  git -C "$1" rev-parse --git-dir >/dev/null 2>&1
+}
+
+usage() {
+  cat <<'EOF'
+Usage: repos.sh <command> [repository...]
+
+Commands:
+  clone    Clone missing repositories into this workspace (default)
+  update   Fetch and fast-forward, skipping worktrees with local changes
+  status   Show branch, ahead/behind, and dirty-file count
+  install  Install dependencies and create missing local config files
+
+Repositories:
+  clinic_admin_frontend      clinic-backend
+  clinic_dingtalk_frontend   clinic_guest_test_frontend
+  clinic-health-monitor      clinic_proxy_dingtalk
+  message-gateway            multimeter
+
+Environment:
+  CLINIC_ROOT   Workspace root (default: this script's directory)
+  CLINIC_ENV_FILE   Config file loaded by env.sh (default: <root>/.env)
+
+`status` compares against the last fetched refs; run `update` first for a
+current view. `update` never discards local commits or uncommitted changes.
+EOF
+}
+
+copy_example() {
+  local dir=$1 example=$2 target=$3 name
+  name=$(basename "$dir")
+  if [[ ! -f $dir/$example ]]; then
+    info "  $name: no $example, skipped"
+    return 0
+  fi
+  if [[ -e $dir/$target ]]; then
+    info "  $name: $target exists, kept"
+    return 0
+  fi
+  cp -- "$dir/$example" "$dir/$target"
+  info "  $name: created $target from $example"
+}
+
+clone_repos() {
+  local spec name url dir status=0
+  for spec in "${targets[@]}"; do
+    name=${spec%%|*}
+    url=${spec#*|}
+    dir=$root/$name
+    if [[ -e $dir ]]; then
+      if is_git_repo "$dir"; then
+        info "$name: already present, skipped"
+      else
+        printf '%s: %s exists and is not a git repository\n' "$name" "$dir" >&2
+        status=1
+      fi
+      continue
+    fi
+    info "$name: cloning $url"
+    if ! git clone --quiet "$url" "$dir"; then
+      printf '%s: clone failed\n' "$name" >&2
+      status=1
+    fi
+  done
+  return "$status"
+}
+
+update_repos() {
+  local spec name dir upstream before after status=0
+  for spec in "${targets[@]}"; do
+    name=${spec%%|*}
+    dir=$root/$name
+    if ! is_git_repo "$dir"; then
+      printf '%s: missing or not a git repository (run ./repos.sh clone %s)\n' \
+        "$name" "$name" >&2
+      status=1
+      continue
+    fi
+    if ! upstream=$(git -C "$dir" rev-parse --abbrev-ref --symbolic-full-name '@{u}' 2>/dev/null); then
+      info "$name: no upstream branch, skipped"
+      continue
+    fi
+    if [[ -n $(git -C "$dir" status --porcelain --untracked-files=no) ]]; then
+      info "$name: uncommitted changes, skipped:"
+      git -C "$dir" status --short --untracked-files=no | sed 's/^/    /'
+      continue
+    fi
+    before=$(git -C "$dir" rev-parse HEAD)
+    if ! git -C "$dir" fetch --quiet --prune; then
+      printf '%s: fetch failed\n' "$name" >&2
+      status=1
+      continue
+    fi
+    if ! git -C "$dir" merge --quiet --ff-only '@{u}' 2>/dev/null; then
+      printf '%s: diverged from %s, left untouched\n' "$name" "$upstream" >&2
+      status=1
+      continue
+    fi
+    after=$(git -C "$dir" rev-parse HEAD)
+    if [[ $before == "$after" ]]; then
+      info "$name: up to date ($upstream)"
+    else
+      info "$name: updated ${before:0:7}..${after:0:7} ($upstream)"
+    fi
+  done
+  [[ $status -eq 0 ]] || printf 'Some repositories need attention (see above).\n' >&2
+  return "$status"
+}
+
+status_repos() {
+  local spec name dir branch upstream counts ahead behind dirty
+  for spec in "${targets[@]}"; do
+    name=${spec%%|*}
+    dir=$root/$name
+    if [[ ! -d $dir ]]; then
+      printf '%-28s missing\n' "$name"
+      continue
+    fi
+    if ! is_git_repo "$dir"; then
+      printf '%-28s not a git repository\n' "$name"
+      continue
+    fi
+    branch=$(git -C "$dir" rev-parse --abbrev-ref HEAD)
+    dirty=$(git -C "$dir" status --porcelain | wc -l | tr -d ' ')
+    if upstream=$(git -C "$dir" rev-parse --abbrev-ref --symbolic-full-name '@{u}' 2>/dev/null); then
+      counts=$(git -C "$dir" rev-list --left-right --count "HEAD...$upstream")
+      ahead=${counts%%[[:space:]]*}
+      behind=${counts##*[[:space:]]}
+      printf '%-28s %-8s ahead %-3s behind %-3s dirty %s\n' \
+        "$name" "$branch" "$ahead" "$behind" "$dirty"
+    else
+      printf '%-28s %-8s no upstream, dirty %s\n' "$name" "$branch" "$dirty"
+    fi
+  done
+}
+
+install_repos() {
+  local spec name dir status=0
+  for spec in "${targets[@]}"; do
+    name=${spec%%|*}
+    dir=$root/$name
+    if ! is_git_repo "$dir"; then
+      printf '%s: missing clone, run ./repos.sh clone %s\n' "$name" "$name" >&2
+      status=1
+      continue
+    fi
+    case $name in
+      clinic-backend|clinic-health-monitor|message-gateway)
+        if ! command -v go >/dev/null; then
+          printf '%s: go is required\n' "$name" >&2
+          status=1
+          continue
+        fi
+        info "$name: go mod download"
+        if ! (cd "$dir" && go mod download); then
+          status=1
+          continue
+        fi
+        case $name in
+          clinic-backend)
+            copy_example "$dir" .env.example .env
+            copy_example "$dir" runtime_settings.example.json runtime_settings.json
+            ;;
+          clinic-health-monitor)
+            copy_example "$dir" .env.example .env
+            ;;
+          message-gateway)
+            copy_example "$dir" .env.example .env
+            copy_example "$dir" accounts.example.json accounts.json
+            if [[ -f $dir/accounts.json ]]; then
+              chmod 600 "$dir/accounts.json"
+            fi
+            ;;
+        esac
+        ;;
+      clinic_admin_frontend|clinic_dingtalk_frontend|clinic_guest_test_frontend)
+        if ! command -v pnpm >/dev/null; then
+          printf '%s: pnpm is required\n' "$name" >&2
+          status=1
+          continue
+        fi
+        info "$name: pnpm install --frozen-lockfile"
+        if ! (cd "$dir" && pnpm install --frozen-lockfile); then
+          status=1
+          continue
+        fi
+        if [[ $name == clinic_dingtalk_frontend ]]; then
+          copy_example "$dir" .env.example .env
+        fi
+        ;;
+      multimeter)
+        if ! command -v cargo >/dev/null; then
+          printf '%s: cargo is required\n' "$name" >&2
+          status=1
+          continue
+        fi
+        info "$name: cargo build --locked"
+        if ! (cd "$dir" && cargo build --locked); then
+          status=1
+          continue
+        fi
+        ;;
+      clinic_proxy_dingtalk)
+        if command -v dotnet >/dev/null; then
+          info "$name: dotnet restore"
+          if ! (cd "$dir" && dotnet restore); then
+            status=1
+            continue
+          fi
+        else
+          printf '%s: dotnet not found, restore skipped\n' "$name" >&2
+        fi
+        if [[ -f $dir/.gitmodules ]]; then
+          info "$name: git submodule update --init --recursive"
+          if ! git -C "$dir" submodule update --init --recursive --quiet; then
+            printf '%s: submodule checkout failed (check GitHub SSH access)\n' \
+              "$name" >&2
+            status=1
+          fi
+        fi
+        ;;
+    esac
+  done
+  return "$status"
+}
+
+command=${1:-clone}
+if (($# > 0)); then
+  shift
+fi
+case $command in
+  clone|update|status|install) ;;
+  -h|--help|help)
+    usage
+    exit 0
+    ;;
+  *)
+    usage >&2
+    exit 2
+    ;;
+esac
+
+wanted=("$@")
+targets=()
+for spec in "${repos[@]}"; do
+  name=${spec%%|*}
+  if ((${#wanted[@]} == 0)); then
+    targets+=("$spec")
+    continue
+  fi
+  for wanted_name in "${wanted[@]}"; do
+    if [[ $name == "$wanted_name" ]]; then
+      targets+=("$spec")
+      break
+    fi
+  done
+done
+
+for wanted_name in "${wanted[@]}"; do
+  found=0
+  for spec in "${repos[@]}"; do
+    if [[ ${spec%%|*} == "$wanted_name" ]]; then
+      found=1
+      break
+    fi
+  done
+  if ((!found)); then
+    die "Unknown repository: $wanted_name (see ./repos.sh --help)"
+  fi
+done
+
+rc=0
+case $command in
+  clone) clone_repos || rc=$? ;;
+  update) update_repos || rc=$? ;;
+  status) status_repos ;;
+  install) install_repos || rc=$? ;;
+esac
+exit "$rc"
