@@ -1,0 +1,19 @@
+# This repository tracks only the workspace-level files listed below.
+# Everything else — cloned projects, local secrets, machine-specific notes —
+# stays out of git. Add a new root file by un-ignoring it here as well.
+/*
+!/.gitignore
+!/.env.example
+!/AGENTS.md
+!/SERVER.example.md
+!/a.sh
+!/b.sh
+!/env.sh
+!/repos.sh
+!/run.sh
+!/dxcompiler.dll
+
+# Explicit denials; already covered by the rule above, kept for clarity.
+/.env
+/SERVER.md
+/.private/
