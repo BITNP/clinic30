@@ -49,10 +49,12 @@ Repositories:
 
 Environment:
   CLINIC_ROOT   Workspace root (default: this script's directory)
-  CLINIC_ENV_FILE   Config file loaded by env.sh (default: <root>/.env)
 
 `status` compares against the last fetched refs; run `update` first for a
 current view. `update` never discards local commits or uncommitted changes.
+`install` uses the package manager each frontend repository tracks: pnpm for
+clinic_admin_frontend, npm for clinic_dingtalk_frontend and
+clinic_guest_test_frontend.
 EOF
 }
 
@@ -203,7 +205,7 @@ install_repos() {
             ;;
         esac
         ;;
-      clinic_admin_frontend|clinic_dingtalk_frontend|clinic_guest_test_frontend)
+      clinic_admin_frontend)
         if ! command -v pnpm >/dev/null; then
           printf '%s: pnpm is required\n' "$name" >&2
           status=1
@@ -214,8 +216,17 @@ install_repos() {
           status=1
           continue
         fi
-        if [[ $name == clinic_dingtalk_frontend ]]; then
-          copy_example "$dir" .env.example .env
+        ;;
+      clinic_dingtalk_frontend|clinic_guest_test_frontend)
+        if ! command -v npm >/dev/null; then
+          printf '%s: npm is required\n' "$name" >&2
+          status=1
+          continue
+        fi
+        info "$name: npm ci"
+        if ! (cd "$dir" && npm ci --no-audit --no-fund); then
+          status=1
+          continue
         fi
         ;;
       multimeter)
@@ -242,10 +253,12 @@ install_repos() {
         fi
         if [[ -f $dir/.gitmodules ]]; then
           info "$name: git submodule update --init --recursive"
-          if ! git -C "$dir" submodule update --init --recursive --quiet; then
-            printf '%s: submodule checkout failed (check GitHub SSH access)\n' \
-              "$name" >&2
-            status=1
+          if ! err=$(GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND='ssh -o BatchMode=yes' \
+            git -C "$dir" submodule update --init --recursive --quiet 2>&1); then
+            printf '%s: submodules not initialized\n' "$name" >&2
+            printf '  reason: %s\n' "$(printf '%s\n' "$err" | tail -n 1)" >&2
+            printf '  retry with: git -C %s submodule update --init --recursive\n' \
+              "$dir" >&2
           fi
         fi
         ;;
