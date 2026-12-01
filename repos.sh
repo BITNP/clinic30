@@ -53,9 +53,7 @@ Environment:
 
 `status` compares against the last fetched refs; run `update` first for a
 current view. `update` never discards local commits or uncommitted changes.
-`install` uses the package manager each frontend repository tracks: pnpm for
-clinic_admin_frontend, npm for clinic_dingtalk_frontend and
-clinic_guest_test_frontend.
+`install` uses pnpm for all frontend repositories.
 EOF
 }
 
@@ -206,7 +204,7 @@ install_repos() {
             ;;
         esac
         ;;
-      clinic_admin_frontend)
+      clinic_admin_frontend|clinic_dingtalk_frontend|clinic_guest_test_frontend)
         if ! command -v pnpm >/dev/null; then
           printf '%s: pnpm is required\n' "$name" >&2
           status=1
@@ -214,18 +212,6 @@ install_repos() {
         fi
         info "$name: pnpm install --frozen-lockfile"
         if ! (cd "$dir" && pnpm install --frozen-lockfile); then
-          status=1
-          continue
-        fi
-        ;;
-      clinic_dingtalk_frontend|clinic_guest_test_frontend)
-        if ! command -v npm >/dev/null; then
-          printf '%s: npm is required\n' "$name" >&2
-          status=1
-          continue
-        fi
-        info "$name: npm ci"
-        if ! (cd "$dir" && npm ci --no-audit --no-fund); then
           status=1
           continue
         fi
@@ -281,14 +267,13 @@ check_tool() {
 
 check_repos() {
   local spec name status=0
-  local need_go=0 need_pnpm=0 need_npm=0 need_cargo=0 need_dotnet=0
+  local need_go=0 need_pnpm=0 need_cargo=0 need_dotnet=0
 
   for spec in "${targets[@]}"; do
     name=${spec%%|*}
     case $name in
       clinic-backend|clinic-health-monitor|message-gateway) need_go=1 ;;
-      clinic_admin_frontend) need_pnpm=1 ;;
-      clinic_dingtalk_frontend|clinic_guest_test_frontend) need_npm=1 ;;
+      clinic_admin_frontend|clinic_dingtalk_frontend|clinic_guest_test_frontend) need_pnpm=1 ;;
       multimeter) need_cargo=1 ;;
       clinic_proxy_dingtalk) need_dotnet=1 ;;
     esac
@@ -297,8 +282,7 @@ check_repos() {
   info "Required tools:"
   check_tool required git "repository management" || status=1
   ((need_go)) && { check_tool required go "clinic-backend, clinic-health-monitor, message-gateway" || status=1; }
-  ((need_pnpm)) && { check_tool required pnpm "clinic_admin_frontend" || status=1; }
-  ((need_npm)) && { check_tool required npm "clinic_dingtalk_frontend, clinic_guest_test_frontend" || status=1; }
+  ((need_pnpm)) && { check_tool required pnpm "clinic_admin_frontend, clinic_dingtalk_frontend, clinic_guest_test_frontend" || status=1; }
   ((need_cargo)) && { check_tool required cargo "multimeter (Rust)" || status=1; }
 
   if ((need_dotnet || ${#wanted[@]} == 0)); then

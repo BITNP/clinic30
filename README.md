@@ -10,8 +10,8 @@ Managed by [`repos.sh`](repos.sh):
 | --- | --- | --- |
 | `clinic-backend` | Primary backend service | Go |
 | `clinic_admin_frontend` | Admin and staff web frontend | pnpm |
-| `clinic_dingtalk_frontend` | DingTalk frontend | npm |
-| `clinic_guest_test_frontend` | Guest browser stress-test frontend (Vue 3, WebAssembly, WebGPU) | npm |
+| `clinic_dingtalk_frontend` | DingTalk frontend | pnpm |
+| `clinic_guest_test_frontend` | Guest browser stress-test frontend (Vue 3, WebAssembly, WebGPU) | pnpm |
 | `multimeter` | Hardware/system inspector companion to `clinic_guest_test_frontend` | Rust (Cargo) |
 | `message-gateway` | Internal messaging gateway | Go |
 | `clinic-health-monitor` | Monitors `clinic-backend` and `clinic_admin_frontend`, alerts via `message-gateway` | Go |
@@ -22,7 +22,7 @@ Managed by [`repos.sh`](repos.sh):
 ## Prerequisites
 
 - **Core**: `git`, `bash`
-- **Project toolchains** (used by `./repos.sh install`): `go`, `pnpm`, `npm`, `cargo`, and optionally `dotnet`
+- **Project toolchains** (used by `./repos.sh install`): `go`, `pnpm`, `cargo`, and optionally `dotnet`
 - **Local dev session** (`./run.sh`): `tmux`, `lazygit`, `pi`, `rainfrog`, `sudo`
 - **Packaging & publishing** (`./a.sh`, `./b.sh`): `docker`, `scp`, `gh`, `aws`
 
@@ -36,7 +36,7 @@ Follow these steps to go from a fresh checkout to a running local Clinic stack:
    ./repos.sh check
    ```
 
-   Install any `[missing]` required tools (`git`, `go`, `pnpm`, `npm`, `cargo`). Optional tools (`tmux`, `lazygit`, `docker`, etc.) are only needed for the scripts noted in the output.
+   Install any `[missing]` required tools (`git`, `go`, `pnpm`, `cargo`). Optional tools (`tmux`, `lazygit`, `docker`, etc.) are only needed for the scripts noted in the output.
 
 2. **Clone repositories and install dependencies:**
 
@@ -73,7 +73,7 @@ Follow these steps to go from a fresh checkout to a running local Clinic stack:
      cd clinic-backend && ./scripts/dev.sh
      ```
 
-     `scripts/dev.sh` starts PostgreSQL (`5432`), Redis (`6379`), RustFS (`9000`, when S3 storage is local), fake CAS (`9999`), fake DingTalk (`9998`), `message-gateway` (`8081` with fake NapCat), and `clinic-backend` (`8080`). Then start whichever frontends you need in separate terminals (`pnpm dev` in `clinic_admin_frontend`, `npm run dev` in `clinic_dingtalk_frontend` / `clinic_guest_test_frontend`).
+     `scripts/dev.sh` starts PostgreSQL (`5432`), Redis (`6379`), RustFS (`9000`, when S3 storage is local), fake CAS (`9999`), fake DingTalk (`9998`), `message-gateway` (`8081` with fake NapCat), and `clinic-backend` (`8080`). Then start whichever frontends you need in separate terminals (`pnpm dev` in `clinic_admin_frontend`, `clinic_dingtalk_frontend`, or `clinic_guest_test_frontend`).
 
 ## `repos.sh` Guide
 
@@ -89,7 +89,7 @@ Follow these steps to go from a fresh checkout to a running local Clinic stack:
 | --- | --- | --- |
 | `check` | Checks required and optional tools in `PATH`; exits non-zero only if a required tool is missing | `./repos.sh check` |
 | `clone` | Clones any missing repositories (default command if omitted) | `./repos.sh clone` |
-| `install` | Installs dependencies (`go mod download`, `pnpm install`, `npm ci`, `cargo build --locked`, `dotnet restore` + submodules) and creates missing local config files | `./repos.sh install` |
+| `install` | Installs dependencies (`go mod download`, `pnpm install`, `cargo build --locked`, `dotnet restore` + submodules) and creates missing local config files | `./repos.sh install` |
 | `status` | Prints current branch, ahead/behind counts against upstream, and dirty-file count | `./repos.sh status` |
 | `update` | Fetches and fast-forwards (`--ff-only`) clean worktrees; skips repositories with local changes or diverged branches | `./repos.sh update` |
 
