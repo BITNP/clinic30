@@ -26,49 +26,88 @@ Managed by [`repos.sh`](repos.sh):
 - **Local dev session** (`./run.sh`): `tmux`, `lazygit`, `pi`, `rainfrog`, `sudo`
 - **Packaging & publishing** (`./a.sh`, `./b.sh`): `docker`, `scp`, `gh`, `aws`
 
-## Quick Start
+## Fast Local Workflow
 
-1. **Clone all repositories:**
+Follow these steps to go from a fresh checkout to a running local Clinic stack:
+
+1. **Verify required tools:**
+
+   ```sh
+   ./repos.sh check
+   ```
+
+   Install any `[missing]` required tools (`git`, `go`, `pnpm`, `npm`, `cargo`). Optional tools (`tmux`, `lazygit`, `docker`, etc.) are only needed for the scripts noted in the output.
+
+2. **Clone repositories and install dependencies:**
 
    ```sh
    ./repos.sh clone
-   ```
-
-2. **Install dependencies and initialize local config files:**
-
-   ```sh
    ./repos.sh install
    ```
 
-   This downloads Go modules, installs frontend dependencies, builds `multimeter`, restores `clinic_proxy_dingtalk`, and copies missing `.env`, `runtime_settings.json`, and `accounts.json` files from their `*.example.*` templates without overwriting existing ones.
+   `install` downloads Go modules, installs frontend packages, builds `multimeter`, and copies missing `.env`, `runtime_settings.json`, and `accounts.json` files from their `*.example.*` templates without overwriting existing ones.
 
-   > Note: After a fresh install, populate `clinic-backend/.env` with valid S3 and API credentials before starting backend storage via `clinic-backend/scripts/dev.sh`.
+3. **Configure credentials:**
 
-3. **Configure workspace environment:**
+   - **Workspace `.env`** (for server/S3 scripts):
 
-   ```sh
-   cp .env.example .env && chmod 600 .env
-   ```
+     ```sh
+     cp .env.example .env && chmod 600 .env
+     ```
 
-   Edit `.env` with your `SERVER_*` SSH settings (used by [`a.sh`](a.sh)) and `S3_*` settings (used by [`b.sh`](b.sh)).
+   - **Backend `.env`**: edit `clinic-backend/.env` and fill in your S3 and API credentials before starting local storage.
 
-4. **Launch the local development session:**
+4. **Start the local stack:**
 
-   ```sh
-   ./run.sh
-   ```
+   - **Option A — All-in-one `tmux` session (recommended):**
 
-## Workspace Scripts
+     ```sh
+     ./run.sh
+     ```
 
-### [`repos.sh`](repos.sh)
+     Launches `clinic-backend/scripts/dev.sh`, `clinic_admin_frontend`, `clinic_dingtalk_frontend`, `clinic_guest_test_frontend`, and `multimeter` (with `lazygit` splits), plus `pi` and `rainfrog` windows.
 
-Manage the workspace repositories (optionally pass one or more repository names to target a subset):
+   - **Option B — Run services directly (without `tmux`):**
 
-- `./repos.sh clone [repo...]` — clone missing repositories (default command)
-- `./repos.sh update [repo...]` — fetch and fast-forward clean worktrees
-- `./repos.sh status [repo...]` — show branch, ahead/behind counts, and dirty-file counts
-- `./repos.sh install [repo...]` — install dependencies and create missing local config files
-- `./repos.sh check [repo...]` — check required and optional workspace tools
+     ```sh
+     cd clinic-backend && ./scripts/dev.sh
+     ```
+
+     `scripts/dev.sh` starts PostgreSQL (`5432`), Redis (`6379`), RustFS (`9000`, when S3 storage is local), fake CAS (`9999`), fake DingTalk (`9998`), `message-gateway` (`8081` with fake NapCat), and `clinic-backend` (`8080`). Then start whichever frontends you need in separate terminals (`pnpm dev` in `clinic_admin_frontend`, `npm run dev` in `clinic_dingtalk_frontend` / `clinic_guest_test_frontend`).
+
+## `repos.sh` Guide
+
+[`repos.sh`](repos.sh) manages all 8 workspace repositories from one place:
+
+```sh
+./repos.sh <command> [repository...]
+```
+
+### Commands
+
+| Command | Behavior | Example |
+| --- | --- | --- |
+| `check` | Checks required and optional tools in `PATH`; exits non-zero only if a required tool is missing | `./repos.sh check` |
+| `clone` | Clones any missing repositories (default command if omitted) | `./repos.sh clone` |
+| `install` | Installs dependencies (`go mod download`, `pnpm install`, `npm ci`, `cargo build --locked`, `dotnet restore` + submodules) and creates missing local config files | `./repos.sh install` |
+| `status` | Prints current branch, ahead/behind counts against upstream, and dirty-file count | `./repos.sh status` |
+| `update` | Fetches and fast-forwards (`--ff-only`) clean worktrees; skips repositories with local changes or diverged branches | `./repos.sh update` |
+
+### Common Patterns
+
+- **Target specific repositories:** pass one or more directory names after any command:
+
+  ```sh
+  ./repos.sh check clinic-backend message-gateway
+  ./repos.sh install clinic_admin_frontend
+  ./repos.sh update clinic-backend
+  ```
+
+- **Refresh `status` accurately:** `status` compares against locally cached remote refs, so run `./repos.sh update` first for an up-to-date view.
+- **Override workspace path:** set `CLINIC_ROOT=/path/to/workspace` if invoking `repos.sh` for another directory.
+- **Safe re-runs:** `clone` skips existing repos, `update` never discards local commits or uncommitted edits, and `install` never overwrites existing `.env`, `runtime_settings.json`, or `accounts.json` files.
+
+## Other Workspace Scripts
 
 ### [`run.sh`](run.sh)
 
