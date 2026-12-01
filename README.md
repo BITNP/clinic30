@@ -22,9 +22,9 @@ Managed by [`repos.sh`](repos.sh):
 ## Prerequisites
 
 - **Core**: `git`, `bash`
-- **Project toolchains** (used by `./repos.sh install`): `go`, `pnpm`, `cargo`, and optionally `dotnet`
+- **Project toolchains** (used by `./repos.sh install` and `clinic-backend`): `go`, `pnpm`, `cargo`, `docker`, and optionally `dotnet`
 - **Local dev session** (`./run.sh`): `tmux`, `lazygit`, `pi`, `rainfrog`, `sudo`
-- **Packaging & publishing** (`./a.sh`, `./b.sh`): `docker`, `scp`, `gh`, `aws`
+- **Packaging & publishing** (`./a.sh`, `./b.sh`): `scp`, `gh`, `aws`
 
 ## Fast Local Workflow
 
@@ -36,7 +36,7 @@ Follow these steps to go from a fresh checkout to a running local Clinic stack:
    ./repos.sh check
    ```
 
-   Install any `[missing]` required tools (`git`, `go`, `pnpm`, `cargo`). Optional tools (`tmux`, `lazygit`, `docker`, etc.) are only needed for the scripts noted in the output.
+   Install any `[missing]` required tools (`git`, `go`, `pnpm`, `cargo`, `docker`). Optional tools (`tmux`, `lazygit`, `scp`, etc.) are only needed for the scripts noted in the output.
 
 2. **Clone repositories and install dependencies:**
 
