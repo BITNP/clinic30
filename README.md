@@ -88,11 +88,14 @@ Follow these steps to go from a fresh checkout to a running local Clinic stack:
 | Command | Behavior | Example |
 | --- | --- | --- |
 | `check` | Checks required and optional tools in `PATH`; exits non-zero only if a required tool is missing | `./repos.sh check` |
-| `clone` | Clones any missing repositories (default command if omitted) | `./repos.sh clone` |
+| `clone` | Clones any missing repositories from Forgejo (default command if omitted) | `./repos.sh clone` |
 | `install` | Installs dependencies (`go mod download`, `pnpm install`, `cargo build --locked`, `dotnet restore` + submodules) and creates missing local config files | `./repos.sh install` |
-| `status` | Prints current branch, ahead/behind counts against upstream, and dirty-file count | `./repos.sh status` |
-| `update` | Fetches and fast-forwards (`--ff-only`) clean worktrees; skips repositories with local changes or diverged branches | `./repos.sh update` |
-| `sync` | Runs fast-forward pull on clean worktrees, then pushes local commits to upstream (and `forgejo` remote if configured) | `./repos.sh sync` |
+| `remote-init` | Makes Forgejo the `origin`/`forgejo` remote and adds GitHub as the `github` remote for every repository | `./repos.sh remote-init` |
+| `pull` (alias `update`) | Fetches and fast-forwards (`--ff-only`) clean worktrees from Forgejo; skips repositories with local changes or diverged branches | `./repos.sh pull` |
+| `push` | Pushes the current branch to Forgejo for clean worktrees | `./repos.sh push` |
+| `sync` | Runs fast-forward pull on clean worktrees, then pushes local commits to Forgejo | `./repos.sh sync` |
+| `push-github` (`github-push`) | Pushes branches that are already synced to Forgejo out to GitHub; `--dry-run` prints the plan | `./repos.sh github-push --dry-run` |
+| `status` | Prints current branch, ahead/behind counts against Forgejo, and dirty-file count | `./repos.sh status` |
 
 ### Common Patterns
 
@@ -104,7 +107,8 @@ Follow these steps to go from a fresh checkout to a running local Clinic stack:
   ./repos.sh update clinic-backend
   ```
 
-- **Refresh `status` accurately:** `status` compares against locally cached remote refs, so run `./repos.sh update` first for an up-to-date view.
+- **Forgejo is the source of truth:** `origin` (and the `forgejo` alias) point at `https://git.tryst.online/potato/<repo>.git`, so plain `git pull` / `git push` already use Forgejo. GitHub is configured as the `github` remote and is only updated explicitly with `./c.sh push-github code`.
+- **Refresh `status` accurately:** `status` compares against locally cached remote refs, so run `./repos.sh pull` (or `./c.sh pull`) first for an up-to-date view.
 - **Override workspace path:** set `CLINIC_ROOT=/path/to/workspace` if invoking `repos.sh` for another directory.
 - **Safe re-runs:** `clone` skips existing repos, `update` never discards local commits or uncommitted edits, and `install` never overwrites existing `.env`, `runtime_settings.json`, or `accounts.json` files.
 
@@ -113,6 +117,25 @@ Follow these steps to go from a fresh checkout to a running local Clinic stack:
 ### [`run.sh`](run.sh)
 
 Creates or attaches to the `clinic` `tmux` session with windows for `pi`, `backend` (`./scripts/dev.sh`), `admin` (`pnpm dev`), `dingtalk` (`pnpm dev`), `guest-test` (`pnpm dev`), `multimeter` (`sudo ./multimeter`), and `rainfrog`, pairing each project window with a `lazygit` split. Requires `multimeter` to be built first.
+
+### [`c.sh`](c.sh)
+
+Workspace operations: local dev stack, Forgejo-first git operations, manual GitHub publishing, and production promotion to the BITNP server.
+
+```sh
+./c.sh up [--role staff|admin|superadmin|user]   # start clinic-dev stack
+./c.sh sync [repository...]                      # pull + push via Forgejo
+./c.sh pull [repository...]                      # fast-forward pull via Forgejo
+./c.sh push [repository...]                      # push current branch via Forgejo
+./c.sh remote-init [repository...]               # set origin -> Forgejo, github -> GitHub
+./c.sh push-github code [--dry-run] [repository...]   # publish synced code to GitHub
+./c.sh push-github package [--dry-run] <b|f|m|all> [tag]  # publish built images to GHCR
+./c.sh [--dry-run] [--no-restart] <b|f|m|all> [tag]   # promote Forgejo images to BITNP production
+```
+
+Day-to-day work stays on Forgejo: agents commit and push to `origin` (Forgejo). When changes are verified, publish them to GitHub manually with `./c.sh push-github code`, optionally publish the Forgejo-built container images with `./c.sh push-github package <flags> [tag]` (pushes `ghcr.io/bitnp/<repo>:latest` and `:<tag>`), then promote to BITNP production with `./c.sh <flags> [tag]`.
+
+`push-github code` refuses to push unless `HEAD` already matches the Forgejo branch and the worktree is clean. `push-github package` requires existing podman auth for `ghcr.io` in `REGISTRY_AUTH_FILE`.
 
 ### [`a.sh`](a.sh)
 

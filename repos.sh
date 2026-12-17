@@ -6,7 +6,12 @@ set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 root=${CLINIC_ROOT:-$root}
 
-# name|url. Keep this list in sync with the agent documentation.
+# Forgejo is the source of truth; the GitHub URL in each spec is a manual
+# publish target (`github` remote).
+forgejo_base=${FORGEJO_BASE_URL:-https://git.tryst.online}
+forgejo_owner=${FORGEJO_OWNER:-potato}
+
+# name|github-url. Keep this list in sync with the agent documentation.
 repos=(
   "clinic_admin_frontend|https://github.com/BITNP/clinic_admin_frontend.git"
   "clinic-backend|https://github.com/BITNP/clinic-backend.git"
@@ -17,6 +22,10 @@ repos=(
   "message-gateway|https://github.com/BITNP/message-gateway.git"
   "multimeter|https://github.com/Potato-Yao/multimeter.git"
 )
+
+forgejo_url() {
+  printf '%s/%s/%s.git\n' "${forgejo_base%/}" "$forgejo_owner" "$1"
+}
 
 die() {
   printf '%s\n' "$*" >&2
@@ -44,27 +53,74 @@ usage() {
 Usage: repos.sh <command> [repository...]
 
 Commands:
-  clone    Clone missing repositories into this workspace (default)
-  update   Fetch and fast-forward, skipping worktrees with local changes
-  sync     Fetch, fast-forward, and push clean repositories to upstream (and forgejo if set)
-  status   Show branch, ahead/behind, and dirty-file count
-  install  Install dependencies and create missing local config files
-  check    Check required and optional workspace tools
+  clone         Clone missing repositories from Forgejo (default)
+  pull|update   Fetch and fast-forward from Forgejo; skip dirty worktrees
+  push          Push current branch to Forgejo; skip dirty worktrees
+  sync          Pull from and push clean repositories to Forgejo
+  remote-init   Set origin -> Forgejo and add github -> GitHub for each repo
+  github-push   Push Forgejo-synced branches to GitHub (--dry-run supported)
+  status        Show branch, ahead/behind (vs Forgejo), and dirty-file count
+  install       Install dependencies and create missing local config files
+  check         Check required and optional workspace tools
 
 Repositories:
-  clinic30 (workspace root; included in update/sync/status)
+  clinic30 (workspace root; included in update/sync/status/push/remote-init/github-push)
   clinic_admin_frontend      clinic-backend
   clinic_dingtalk_frontend   clinic_guest_test_frontend
   clinic-health-monitor      clinic_proxy_dingtalk
   message-gateway            multimeter
 
 Environment:
-  CLINIC_ROOT   Workspace root (default: this script's directory)
+  CLINIC_ROOT        Workspace root (default: this script's directory)
+  FORGEJO_BASE_URL   Forgejo base URL (default: https://git.tryst.online)
+  FORGEJO_OWNER      Forgejo owner namespace (default: potato)
 
-`status` compares against the last fetched refs; run `update` first for a
-current view. `update` never discards local commits or uncommitted changes.
+`status` compares against the last fetched refs; run `pull` first for a
+current view. `pull` never discards local commits or uncommitted changes.
 `install` uses pnpm for all frontend repositories.
 EOF
+}
+
+ensure_remotes() {
+  local name=$1 dir=$2 github=$3 furl branch
+  furl=$(forgejo_url "$name")
+  git -C "$dir" config remote.origin.url "$furl"
+  if git -C "$dir" config --get-all remote.origin.pushurl >/dev/null 2>&1; then
+    git -C "$dir" config --unset-all remote.origin.pushurl
+  fi
+  if git -C "$dir" remote get-url forgejo >/dev/null 2>&1; then
+    git -C "$dir" remote set-url forgejo "$furl"
+  else
+    git -C "$dir" remote add forgejo "$furl"
+  fi
+  if git -C "$dir" remote get-url github >/dev/null 2>&1; then
+    git -C "$dir" remote set-url github "$github"
+  else
+    git -C "$dir" remote add github "$github"
+  fi
+  branch=$(git -C "$dir" symbolic-ref --short HEAD 2>/dev/null || true)
+  if [[ -n $branch ]]; then
+    git -C "$dir" config "branch.$branch.remote" origin
+    git -C "$dir" config "branch.$branch.merge" "refs/heads/$branch"
+  fi
+}
+
+remote_init_repos() {
+  local spec name dir github status=0
+  for spec in "${targets[@]}"; do
+    name=${spec%%|*}
+    github=${spec#*|}
+    dir=$(repo_dir "$name")
+    if ! is_git_repo "$dir"; then
+      printf '%s: missing or not a git repository (run ./repos.sh clone %s)\n' \
+        "$name" "$name" >&2
+      status=1
+      continue
+    fi
+    ensure_remotes "$name" "$dir" "$github"
+    info "$name: origin/forgejo -> $(forgejo_url "$name"), github -> $github"
+  done
+  return "$status"
 }
 
 copy_example() {
@@ -97,19 +153,23 @@ clone_repos() {
       fi
       continue
     fi
-    info "$name: cloning $url"
-    if ! git clone --quiet "$url" "$dir"; then
-      printf '%s: clone failed\n' "$name" >&2
+    info "$name: cloning $(forgejo_url "$name")"
+    if ! git clone --quiet "$(forgejo_url "$name")" "$dir"; then
+      printf '%s: clone from Forgejo failed\n' "$name" >&2
       status=1
+      continue
     fi
+    ensure_remotes "$name" "$dir" "$url"
+    info "$name: remotes set (origin/forgejo: Forgejo, github: $url)"
   done
   return "$status"
 }
 
 update_repos() {
-  local spec name dir upstream before after status=0
+  local spec name dir github upstream before after status=0
   for spec in "${targets[@]}"; do
     name=${spec%%|*}
+    github=${spec#*|}
     dir=$(repo_dir "$name")
     if ! is_git_repo "$dir"; then
       printf '%s: missing or not a git repository (run ./repos.sh clone %s)\n' \
@@ -117,6 +177,7 @@ update_repos() {
       status=1
       continue
     fi
+    ensure_remotes "$name" "$dir" "$github"
     if ! upstream=$(git -C "$dir" rev-parse --abbrev-ref --symbolic-full-name '@{u}' 2>/dev/null); then
       info "$name: no upstream branch, skipped"
       continue
@@ -149,9 +210,10 @@ update_repos() {
 }
 
 sync_repos() {
-  local spec name dir branch upstream before after ahead forgejo_ref status=0
+  local spec name dir github upstream before after ahead status=0
   for spec in "${targets[@]}"; do
     name=${spec%%|*}
+    github=${spec#*|}
     dir=$(repo_dir "$name")
     if ! is_git_repo "$dir"; then
       printf '%s: missing or not a git repository (run ./repos.sh clone %s)\n' \
@@ -159,6 +221,7 @@ sync_repos() {
       status=1
       continue
     fi
+    ensure_remotes "$name" "$dir" "$github"
     if ! upstream=$(git -C "$dir" rev-parse --abbrev-ref --symbolic-full-name '@{u}' 2>/dev/null); then
       info "$name: no upstream branch, skipped"
       continue
@@ -196,21 +259,122 @@ sync_repos() {
     elif [[ $before == "$after" ]]; then
       info "$name: up to date ($upstream)"
     fi
+  done
+  [[ $status -eq 0 ]] || printf 'Some repositories need attention (see above).\n' >&2
+  return "$status"
+}
 
-    if git -C "$dir" remote get-url forgejo >/dev/null 2>&1; then
-      branch=$(git -C "$dir" symbolic-ref --short HEAD 2>/dev/null || true)
-      if [[ -n $branch ]]; then
-        git -C "$dir" fetch --quiet forgejo "$branch" 2>/dev/null || true
-        forgejo_ref=$(git -C "$dir" rev-parse --verify "refs/remotes/forgejo/$branch" 2>/dev/null || true)
-        if [[ $forgejo_ref != "$after" ]]; then
-          if git -C "$dir" push --quiet forgejo "HEAD:$branch"; then
-            info "$name: pushed ${after:0:7} to forgejo/$branch"
-          else
-            printf '%s: push to forgejo/%s failed\n' "$name" "$branch" >&2
-            status=1
-          fi
-        fi
+push_repos() {
+  local spec name dir github branch upstream ahead behind status=0
+  for spec in "${targets[@]}"; do
+    name=${spec%%|*}
+    github=${spec#*|}
+    dir=$(repo_dir "$name")
+    if ! is_git_repo "$dir"; then
+      printf '%s: missing or not a git repository (run ./repos.sh clone %s)\n' \
+        "$name" "$name" >&2
+      status=1
+      continue
+    fi
+    ensure_remotes "$name" "$dir" "$github"
+    if [[ -n $(git -C "$dir" status --porcelain --untracked-files=no) ]]; then
+      info "$name: uncommitted changes, skipped:"
+      git -C "$dir" status --short --untracked-files=no | sed 's/^/    /'
+      continue
+    fi
+    if ! branch=$(git -C "$dir" symbolic-ref --short HEAD 2>/dev/null); then
+      printf '%s: detached HEAD, skipped\n' "$name" >&2
+      status=1
+      continue
+    fi
+    if ! git -C "$dir" fetch --quiet --prune; then
+      printf '%s: fetch from Forgejo failed\n' "$name" >&2
+      status=1
+      continue
+    fi
+    if ! upstream=$(git -C "$dir" rev-parse --abbrev-ref --symbolic-full-name '@{u}' 2>/dev/null) ||
+      ! git -C "$dir" rev-parse --verify --quiet '@{u}' >/dev/null; then
+      if git -C "$dir" push --quiet --set-upstream origin "HEAD:refs/heads/$branch"; then
+        info "$name: pushed $branch to Forgejo (new remote branch)"
+      else
+        printf '%s: push to Forgejo/%s failed\n' "$name" "$branch" >&2
+        status=1
       fi
+      continue
+    fi
+    ahead=$(git -C "$dir" rev-list --count '@{u}..HEAD')
+    behind=$(git -C "$dir" rev-list --count 'HEAD..@{u}')
+    if ((behind > 0 && ahead > 0)); then
+      printf '%s: diverged from %s, left untouched\n' "$name" "$upstream" >&2
+      status=1
+    elif ((behind > 0)); then
+      printf '%s: behind %s, pull first\n' "$name" "$upstream" >&2
+      status=1
+    elif ((ahead > 0)); then
+      if git -C "$dir" push --quiet; then
+        info "$name: pushed $ahead commit(s) to $upstream"
+      else
+        printf '%s: push to %s failed\n' "$name" "$upstream" >&2
+        status=1
+      fi
+    else
+      info "$name: up to date ($upstream)"
+    fi
+  done
+  [[ $status -eq 0 ]] || printf 'Some repositories need attention (see above).\n' >&2
+  return "$status"
+}
+
+github_push_repos() {
+  local spec name dir github branch head forgejo_ref dry_run=${GITHUB_PUSH_DRY_RUN:-0} status=0
+  for spec in "${targets[@]}"; do
+    name=${spec%%|*}
+    github=${spec#*|}
+    dir=$(repo_dir "$name")
+    if ! is_git_repo "$dir"; then
+      printf '%s: missing or not a git repository (run ./repos.sh clone %s)\n' \
+        "$name" "$name" >&2
+      status=1
+      continue
+    fi
+    ensure_remotes "$name" "$dir" "$github"
+    if [[ -n $(git -C "$dir" status --porcelain --untracked-files=no) ]]; then
+      info "$name: uncommitted changes, skipped:"
+      git -C "$dir" status --short --untracked-files=no | sed 's/^/    /'
+      continue
+    fi
+    if ! branch=$(git -C "$dir" symbolic-ref --short HEAD 2>/dev/null); then
+      printf '%s: detached HEAD, skipped\n' "$name" >&2
+      status=1
+      continue
+    fi
+    head=$(git -C "$dir" rev-parse HEAD)
+    if ! git -C "$dir" fetch --quiet origin "$branch"; then
+      printf '%s: fetch from Forgejo failed\n' "$name" >&2
+      status=1
+      continue
+    fi
+    forgejo_ref=$(git -C "$dir" rev-parse --verify "refs/remotes/origin/$branch" 2>/dev/null || true)
+    if [[ -z $forgejo_ref ]]; then
+      printf '%s: branch %s does not exist on Forgejo\n' "$name" "$branch" >&2
+      status=1
+      continue
+    fi
+    if [[ $forgejo_ref != "$head" ]]; then
+      printf '%s: HEAD %s is not pushed to Forgejo origin/%s (%s); run ./repos.sh sync first\n' \
+        "$name" "${head:0:7}" "$branch" "${forgejo_ref:0:7}" >&2
+      status=1
+      continue
+    fi
+    if ((dry_run)); then
+      info "$name: [dry-run] would push ${head:0:7} ($branch) to github ($github)"
+      continue
+    fi
+    if git -C "$dir" push --quiet github "HEAD:refs/heads/$branch"; then
+      info "$name: pushed ${head:0:7} ($branch) to github"
+    else
+      printf '%s: push to github/%s failed\n' "$name" "$branch" >&2
+      status=1
     fi
   done
   [[ $status -eq 0 ]] || printf 'Some repositories need attention (see above).\n' >&2
@@ -388,7 +552,7 @@ if (($# > 0)); then
   shift
 fi
 case $command in
-  clone|update|sync|status|install|check) ;;
+  clone|update|pull|sync|push|remote-init|github-push|status|install|check) ;;
   -h|--help|help)
     usage
     exit 0
@@ -399,10 +563,26 @@ case $command in
     ;;
 esac
 
+if [[ $command == github-push ]]; then
+  filtered=()
+  for arg in "$@"; do
+    case $arg in
+      --dry-run) export GITHUB_PUSH_DRY_RUN=1 ;;
+      -h|--help)
+        usage
+        exit 0
+        ;;
+      -*) die "Unknown option: $arg" ;;
+      *) filtered+=("$arg") ;;
+    esac
+  done
+  set -- ${filtered[@]+"${filtered[@]}"}
+fi
+
 wanted=("$@")
 candidate_repos=("${repos[@]}")
 case $command in
-  update|sync|status)
+  update|pull|sync|push|remote-init|github-push|status)
     candidate_repos=("clinic30|https://github.com/BITNP/clinic30.git" "${repos[@]}")
     ;;
 esac
@@ -438,8 +618,11 @@ done
 rc=0
 case $command in
   clone) clone_repos || rc=$? ;;
-  update) update_repos || rc=$? ;;
+  update|pull) update_repos || rc=$? ;;
   sync) sync_repos || rc=$? ;;
+  push) push_repos || rc=$? ;;
+  remote-init) remote_init_repos || rc=$? ;;
+  github-push) github_push_repos || rc=$? ;;
   status) status_repos ;;
   install) install_repos || rc=$? ;;
   check) check_repos || rc=$? ;;

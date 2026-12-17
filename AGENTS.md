@@ -187,6 +187,7 @@ communication requirement, not a separate approval gate for trivial work.
 
 ## Local Development
 
+- Forgejo (`git.tryst.online/potato/<repo>`) is the workspace source of truth. `origin` and `forgejo` point there; plain `git pull` / `git push` use Forgejo by default. GitHub is configured as the `github` remote and is updated only manually: `./c.sh push-github code` publishes Forgejo-synced branches, and `./c.sh push-github package <b|f|m|all> [tag]` publishes built images to GHCR. `./c.sh pull|push|sync|status|remote-init` wrap the Forgejo-first git flow.
 - `clinic-backend/scripts/dev.sh` is the integration point: it should start the gateway bundled stack and must not start a second NapCat.
 - The gateway has its own `.env`; callers use the gateway URL and the relevant account's `client_token` from `accounts.json`. The account's `access_token` is the private NapCat token. There is no global gateway key.
 - Keep `message-gateway/API.md` current when the gateway API changes.

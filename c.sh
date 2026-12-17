@@ -14,7 +14,12 @@ usage() {
   cat >&2 <<EOF
 Usage:
   $0 up [--role staff|admin|superadmin|user]  Start all clinic-dev containers (default role: admin)
-  $0 sync [repository...]                     Pull and push clinic30 + sub-repos (GitHub + Forgejo)
+  $0 remote-init [repository...]              Set Forgejo as origin, GitHub as github remote
+  $0 pull|push|sync|status [repository...]    Default git operations through Forgejo
+  $0 push-github code [--dry-run] [repository...]
+                                              Push Forgejo-synced code to GitHub
+  $0 push-github package [--dry-run] <b|f|m|all> [tag]
+                                              Push Forgejo-built images to GHCR
   $0 [--dry-run] [--no-restart] <b|f|m|all> [tag]
                                            Promote verified Forgejo image(s) to BITNP production
 
@@ -25,7 +30,7 @@ Service flags:
   all  shorthand for bfm
 
 Options:
-  --dry-run     Print promotion plan and verify source images without touching BITNP server
+  --dry-run     Print the plan without pushing or touching BITNP server
   --no-restart  Tag :prev and load images on BITNP server without restarting units
   -h, --help    Show this help
 
@@ -33,6 +38,10 @@ Examples:
   $0 up               # start all clinic-dev containers (fake-cas role: admin)
   $0 up superadmin    # start/switch clinic-dev fake-cas role to superadmin
   $0 up --role staff  # start/switch clinic-dev fake-cas role to staff (alias: user)
+  $0 remote-init      # make Forgejo origin/forgejo and GitHub github remote
+  $0 sync             # pull from and push to Forgejo
+  $0 push-github code # publish Forgejo-synced code to GitHub
+  $0 push-github package bf   # publish built backend/frontend images to GHCR
   $0 bf               # promote :dev backend and frontend to BITNP production
   $0 all              # promote :dev backend, frontend, and message-gateway to BITNP
   $0 b cd8ec12        # promote a specific tested commit SHA for backend
@@ -40,10 +49,136 @@ Examples:
 EOF
 }
 
-if (($# >= 1)) && [[ "$1" == "sync" ]]; then
-  shift
-  exec "$script_dir/repos.sh" sync "$@"
-fi
+push_github_package() {
+  local dry_run=0 flags tag positional=() flag repo src dst
+  local want_m=0 want_b=0 want_f=0 images=() dsts=()
+  while (($# > 0)); do
+    case "$1" in
+      --dry-run) dry_run=1 ;;
+      -h | --help)
+        usage
+        exit 0
+        ;;
+      -*)
+        echo "[c.sh] Unknown option for push-github package: $1" >&2
+        usage
+        exit 1
+        ;;
+      *) positional+=("$1") ;;
+    esac
+    shift
+  done
+  if ((${#positional[@]} < 1 || ${#positional[@]} > 2)) || [[ -z ${positional[0]} ]]; then
+    usage
+    exit 1
+  fi
+  flags=${positional[0]}
+  tag=${positional[1]:-dev}
+  if [[ "$flags" == "all" ]]; then
+    flags="bfm"
+  fi
+  for flag in $(printf '%s' "$flags" | grep -o .); do
+    case "$flag" in
+      m) want_m=1 ;;
+      b) want_b=1 ;;
+      f) want_f=1 ;;
+      *)
+        echo "[c.sh] Unknown service flag for push-github package: $flag" >&2
+        usage
+        exit 1
+        ;;
+    esac
+  done
+  ((want_m)) && images+=("message-gateway")
+  ((want_b)) && images+=("clinic-backend")
+  ((want_f)) && images+=("clinic_admin_frontend")
+
+  if ((dry_run)); then
+    echo "[c.sh] DRY RUN — no images will be pulled or pushed"
+  elif ! podman login --get-login ghcr.io --authfile "$REGISTRY_AUTH_FILE" >/dev/null 2>&1; then
+    echo "[c.sh] Not logged in to ghcr.io with $REGISTRY_AUTH_FILE" >&2
+    echo "[c.sh] Run: podman login --authfile '$REGISTRY_AUTH_FILE' ghcr.io" >&2
+    exit 1
+  fi
+
+  for repo in "${images[@]}"; do
+    src="${REGISTRY_HOST}/${REGISTRY_OWNER}/${repo}:${tag}"
+    dsts=("ghcr.io/bitnp/${repo}:latest")
+    if [[ "$tag" != "latest" ]]; then
+      dsts+=("ghcr.io/bitnp/${repo}:${tag}")
+    fi
+    if ((dry_run)); then
+      echo "  - publish ${src} -> ${dsts[*]}"
+      if podman image exists "$src"; then
+        echo "    local image: present ($(podman image inspect "$src" --format '{{.Id}}' | cut -c1-12))"
+      else
+        echo "    local image: not cached locally (will pull from ${REGISTRY_HOST})"
+      fi
+      continue
+    fi
+    echo "[c.sh] Pulling ${src}..."
+    podman pull --authfile "$REGISTRY_AUTH_FILE" "$src"
+    for dst in "${dsts[@]}"; do
+      echo "[c.sh] Tagging ${src} -> ${dst}"
+      podman tag "$src" "$dst"
+      echo "[c.sh] Pushing ${dst}..."
+      podman push --authfile "$REGISTRY_AUTH_FILE" "$dst"
+    done
+  done
+
+  if ((dry_run)); then
+    exit 0
+  fi
+  echo "[c.sh] Published ${#images[@]} image(s) to ghcr.io/bitnp"
+}
+
+case "${1:-}" in
+  sync | pull | push | status | remote-init)
+    cmd=$1
+    shift
+    exec "$script_dir/repos.sh" "$cmd" "$@"
+    ;;
+  push-github)
+    shift
+    if (($# == 0)); then
+      echo "[c.sh] Missing push-github target (choose code or package)" >&2
+      usage
+      exit 1
+    fi
+    gh_target=$1
+    shift
+    case "$gh_target" in
+      code)
+        gh_wanted=()
+        for arg in "$@"; do
+          case "$arg" in
+            --dry-run) export GITHUB_PUSH_DRY_RUN=1 ;;
+            -h | --help)
+              usage
+              exit 0
+              ;;
+            -*)
+              echo "[c.sh] Unknown option for push-github code: $arg" >&2
+              usage
+              exit 1
+              ;;
+            *) gh_wanted+=("$arg") ;;
+          esac
+        done
+        exec "$script_dir/repos.sh" github-push ${gh_wanted[@]+"${gh_wanted[@]}"}
+        ;;
+      package)
+        push_github_package "$@"
+        exit 0
+        ;;
+      *)
+        echo "[c.sh] Unknown push-github target: $gh_target (choose code or package)" >&2
+        usage
+        exit 1
+        ;;
+    esac
+    ;;
+esac
 
 if (($# >= 1)) && [[ "$1" == "up" ]]; then
   shift
