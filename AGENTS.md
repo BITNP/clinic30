@@ -210,18 +210,23 @@ communication requirement, not a separate approval gate for trivial work.
 
 ## Production Server (`ssh server`)
 
-The production runbook is machine-local and **not committed**. It lives in
-`SERVER.md` in this workspace root (gitignored; do not un-ignore it), and
-`SERVER.example.md` is the committed template.
+Two machine-local files in this workspace root are **not committed**:
+`SERVER.md` (the production runbook) and `EXTRA.md` (additional workspace
+workflow rules). They are gitignored; do not un-ignore them. Their committed
+templates are `SERVER.example.md` and `EXTRA.example.md`.
 
-- **Read `SERVER.md` before any server work.** It holds the host layout, pods,
-  containers, networks, exposed ports, deployment procedures, and known risks.
-- **If `SERVER.md` is missing, rebuild it by read-only inspection** before
-  changing anything: connect with `ssh server`, run the discovery commands in
-  `SERVER.example.md`, and write the findings to `SERVER.md`, replacing the
-  placeholders with the real unit and container names. Keep it to structural
-  facts; never copy credentials, tokens, `.env` contents, database rows, staff
-  names, or emails into it.
+- **Read both `SERVER.md` and `EXTRA.md` before any server work or before
+  finishing a session.** `SERVER.md` holds the host layout, pods, containers,
+  networks, exposed ports, deployment procedures, and known risks. `EXTRA.md`
+  holds machine-local workflow requirements, including pushing commits to
+  Forgejo and waiting for CI/CD to complete before the session ends.
+- **If either file is missing, rebuild it from its example** before changing
+  anything: for `SERVER.md`, connect with `ssh server`, run the discovery
+  commands in `SERVER.example.md`, and write the findings to `SERVER.md`,
+  replacing the placeholders with the real unit and container names; for
+  `EXTRA.md`, copy `EXTRA.example.md` and fill in this machine's rules. Keep
+  both to structural facts and workflow rules; never copy credentials, tokens,
+  `.env` contents, database rows, staff names, or emails into them.
 - Connection values come from the workspace `.env`: `SERVER_HOST`,
   `SERVER_PORT`, `SERVER_USER`, `SERVER_KEY`, and `SERVER_PASSPHRASE`. Read them
   through `env.sh`; never print, commit, or paste them elsewhere. The `server`

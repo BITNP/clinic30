@@ -6,6 +6,7 @@
 !/.env.example
 !/AGENTS.md
 !/README.md
+!/EXTRA.example.md
 !/SERVER.example.md
 !/a.sh
 !/b.sh
@@ -17,5 +18,6 @@
 
 # Explicit denials; already covered by the rule above, kept for clarity.
 /.env
+/EXTRA.md
 /SERVER.md
 /.private/
