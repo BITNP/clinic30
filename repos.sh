@@ -31,6 +31,14 @@ is_git_repo() {
   git -C "$1" rev-parse --git-dir >/dev/null 2>&1
 }
 
+repo_dir() {
+  if [[ $1 == clinic30 ]]; then
+    printf '%s\n' "$root"
+  else
+    printf '%s\n' "$root/$1"
+  fi
+}
+
 usage() {
   cat <<'EOF'
 Usage: repos.sh <command> [repository...]
@@ -44,6 +52,7 @@ Commands:
   check    Check required and optional workspace tools
 
 Repositories:
+  clinic30 (workspace root; included in update/sync/status)
   clinic_admin_frontend      clinic-backend
   clinic_dingtalk_frontend   clinic_guest_test_frontend
   clinic-health-monitor      clinic_proxy_dingtalk
@@ -78,7 +87,7 @@ clone_repos() {
   for spec in "${targets[@]}"; do
     name=${spec%%|*}
     url=${spec#*|}
-    dir=$root/$name
+    dir=$(repo_dir "$name")
     if [[ -e $dir ]]; then
       if is_git_repo "$dir"; then
         info "$name: already present, skipped"
@@ -101,7 +110,7 @@ update_repos() {
   local spec name dir upstream before after status=0
   for spec in "${targets[@]}"; do
     name=${spec%%|*}
-    dir=$root/$name
+    dir=$(repo_dir "$name")
     if ! is_git_repo "$dir"; then
       printf '%s: missing or not a git repository (run ./repos.sh clone %s)\n' \
         "$name" "$name" >&2
@@ -143,7 +152,7 @@ sync_repos() {
   local spec name dir branch upstream before after ahead forgejo_ref status=0
   for spec in "${targets[@]}"; do
     name=${spec%%|*}
-    dir=$root/$name
+    dir=$(repo_dir "$name")
     if ! is_git_repo "$dir"; then
       printf '%s: missing or not a git repository (run ./repos.sh clone %s)\n' \
         "$name" "$name" >&2
@@ -212,7 +221,7 @@ status_repos() {
   local spec name dir branch upstream counts ahead behind dirty
   for spec in "${targets[@]}"; do
     name=${spec%%|*}
-    dir=$root/$name
+    dir=$(repo_dir "$name")
     if [[ ! -d $dir ]]; then
       printf '%-28s missing\n' "$name"
       continue
@@ -239,7 +248,7 @@ install_repos() {
   local spec name dir status=0
   for spec in "${targets[@]}"; do
     name=${spec%%|*}
-    dir=$root/$name
+    dir=$(repo_dir "$name")
     if ! is_git_repo "$dir"; then
       printf '%s: missing clone, run ./repos.sh clone %s\n' "$name" "$name" >&2
       status=1
@@ -391,8 +400,15 @@ case $command in
 esac
 
 wanted=("$@")
+candidate_repos=("${repos[@]}")
+case $command in
+  update|sync|status)
+    candidate_repos=("clinic30|https://github.com/BITNP/clinic30.git" "${repos[@]}")
+    ;;
+esac
+
 targets=()
-for spec in "${repos[@]}"; do
+for spec in "${candidate_repos[@]}"; do
   name=${spec%%|*}
   if ((${#wanted[@]} == 0)); then
     targets+=("$spec")
@@ -408,7 +424,7 @@ done
 
 for wanted_name in "${wanted[@]}"; do
   found=0
-  for spec in "${repos[@]}"; do
+  for spec in "${candidate_repos[@]}"; do
     if [[ ${spec%%|*} == "$wanted_name" ]]; then
       found=1
       break

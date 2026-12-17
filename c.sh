@@ -14,6 +14,7 @@ usage() {
   cat >&2 <<EOF
 Usage:
   $0 up [--role staff|admin|superadmin|user]  Start all clinic-dev containers (default role: admin)
+  $0 sync [repository...]                     Pull and push clinic30 + sub-repos (GitHub + Forgejo)
   $0 [--dry-run] [--no-restart] <b|f|m|all> [tag]
                                            Promote verified Forgejo image(s) to BITNP production
 
@@ -38,6 +39,11 @@ Examples:
   $0 --dry-run all    # preview promoting all services
 EOF
 }
+
+if (($# >= 1)) && [[ "$1" == "sync" ]]; then
+  shift
+  exec "$script_dir/repos.sh" sync "$@"
+fi
 
 if (($# >= 1)) && [[ "$1" == "up" ]]; then
   shift
