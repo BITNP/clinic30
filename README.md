@@ -92,6 +92,7 @@ Follow these steps to go from a fresh checkout to a running local Clinic stack:
 | `install` | Installs dependencies (`go mod download`, `pnpm install`, `cargo build --locked`, `dotnet restore` + submodules) and creates missing local config files | `./repos.sh install` |
 | `status` | Prints current branch, ahead/behind counts against upstream, and dirty-file count | `./repos.sh status` |
 | `update` | Fetches and fast-forwards (`--ff-only`) clean worktrees; skips repositories with local changes or diverged branches | `./repos.sh update` |
+| `sync` | Runs fast-forward pull on clean worktrees, then pushes local commits to upstream (and `forgejo` remote if configured) | `./repos.sh sync` |
 
 ### Common Patterns
 

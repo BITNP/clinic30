@@ -38,6 +38,7 @@ Usage: repos.sh <command> [repository...]
 Commands:
   clone    Clone missing repositories into this workspace (default)
   update   Fetch and fast-forward, skipping worktrees with local changes
+  sync     Fetch, fast-forward, and push clean repositories to upstream (and forgejo if set)
   status   Show branch, ahead/behind, and dirty-file count
   install  Install dependencies and create missing local config files
   check    Check required and optional workspace tools
@@ -132,6 +133,75 @@ update_repos() {
       info "$name: up to date ($upstream)"
     else
       info "$name: updated ${before:0:7}..${after:0:7} ($upstream)"
+    fi
+  done
+  [[ $status -eq 0 ]] || printf 'Some repositories need attention (see above).\n' >&2
+  return "$status"
+}
+
+sync_repos() {
+  local spec name dir branch upstream before after ahead forgejo_ref status=0
+  for spec in "${targets[@]}"; do
+    name=${spec%%|*}
+    dir=$root/$name
+    if ! is_git_repo "$dir"; then
+      printf '%s: missing or not a git repository (run ./repos.sh clone %s)\n' \
+        "$name" "$name" >&2
+      status=1
+      continue
+    fi
+    if ! upstream=$(git -C "$dir" rev-parse --abbrev-ref --symbolic-full-name '@{u}' 2>/dev/null); then
+      info "$name: no upstream branch, skipped"
+      continue
+    fi
+    if [[ -n $(git -C "$dir" status --porcelain --untracked-files=no) ]]; then
+      info "$name: uncommitted changes, skipped:"
+      git -C "$dir" status --short --untracked-files=no | sed 's/^/    /'
+      continue
+    fi
+    before=$(git -C "$dir" rev-parse HEAD)
+    if ! git -C "$dir" fetch --quiet --prune; then
+      printf '%s: fetch failed\n' "$name" >&2
+      status=1
+      continue
+    fi
+    if ! git -C "$dir" merge --quiet --ff-only '@{u}' 2>/dev/null; then
+      printf '%s: diverged from %s, left untouched\n' "$name" "$upstream" >&2
+      status=1
+      continue
+    fi
+    after=$(git -C "$dir" rev-parse HEAD)
+    if [[ $before != "$after" ]]; then
+      info "$name: pulled ${before:0:7}..${after:0:7} ($upstream)"
+    fi
+
+    ahead=$(git -C "$dir" rev-list --count '@{u}..HEAD')
+    if ((ahead > 0)); then
+      if git -C "$dir" push --quiet; then
+        info "$name: pushed $ahead commit(s) to $upstream"
+      else
+        printf '%s: push to %s failed\n' "$name" "$upstream" >&2
+        status=1
+        continue
+      fi
+    elif [[ $before == "$after" ]]; then
+      info "$name: up to date ($upstream)"
+    fi
+
+    if git -C "$dir" remote get-url forgejo >/dev/null 2>&1; then
+      branch=$(git -C "$dir" symbolic-ref --short HEAD 2>/dev/null || true)
+      if [[ -n $branch ]]; then
+        git -C "$dir" fetch --quiet forgejo "$branch" 2>/dev/null || true
+        forgejo_ref=$(git -C "$dir" rev-parse --verify "refs/remotes/forgejo/$branch" 2>/dev/null || true)
+        if [[ $forgejo_ref != "$after" ]]; then
+          if git -C "$dir" push --quiet forgejo "HEAD:$branch"; then
+            info "$name: pushed ${after:0:7} to forgejo/$branch"
+          else
+            printf '%s: push to forgejo/%s failed\n' "$name" "$branch" >&2
+            status=1
+          fi
+        fi
+      fi
     fi
   done
   [[ $status -eq 0 ]] || printf 'Some repositories need attention (see above).\n' >&2
@@ -309,7 +379,7 @@ if (($# > 0)); then
   shift
 fi
 case $command in
-  clone|update|status|install|check) ;;
+  clone|update|sync|status|install|check) ;;
   -h|--help|help)
     usage
     exit 0
@@ -353,6 +423,7 @@ rc=0
 case $command in
   clone) clone_repos || rc=$? ;;
   update) update_repos || rc=$? ;;
+  sync) sync_repos || rc=$? ;;
   status) status_repos ;;
   install) install_repos || rc=$? ;;
   check) check_repos || rc=$? ;;
