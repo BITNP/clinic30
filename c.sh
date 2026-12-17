@@ -13,7 +13,7 @@ export REGISTRY_AUTH_FILE="${REGISTRY_AUTH_FILE:-$HOME/.config/containers/auth.j
 usage() {
   cat >&2 <<EOF
 Usage:
-  $0 up                                    Start all clinic-dev containers on fedora-dev
+  $0 up [--role staff|admin|superadmin|user]  Start all clinic-dev containers (default role: admin)
   $0 [--dry-run] [--no-restart] <b|f|m|all> [tag]
                                            Promote verified Forgejo image(s) to BITNP production
 
@@ -29,7 +29,9 @@ Options:
   -h, --help    Show this help
 
 Examples:
-  $0 up               # start all clinic-dev containers on dev and check health
+  $0 up               # start all clinic-dev containers (fake-cas role: admin)
+  $0 up superadmin    # start/switch clinic-dev fake-cas role to superadmin
+  $0 up --role staff  # start/switch clinic-dev fake-cas role to staff (alias: user)
   $0 bf               # promote :dev backend and frontend to BITNP production
   $0 all              # promote :dev backend, frontend, and message-gateway to BITNP
   $0 b cd8ec12        # promote a specific tested commit SHA for backend
@@ -37,15 +39,61 @@ Examples:
 EOF
 }
 
-if (($# == 1)) && [[ "$1" == "up" ]]; then
+if (($# >= 1)) && [[ "$1" == "up" ]]; then
+  shift
+  cas_role="${CAS_ROLE:-admin}"
+  while (($# > 0)); do
+    case "$1" in
+      --role)
+        if (($# < 2)); then
+          echo "[c.sh] Missing value for --role" >&2
+          usage
+          exit 1
+        fi
+        cas_role="$2"
+        shift
+        ;;
+      --role=*)
+        cas_role="${1#*=}"
+        ;;
+      -h | --help)
+        usage
+        exit 0
+        ;;
+      staff | admin | superadmin | user)
+        cas_role="$1"
+        ;;
+      *)
+        echo "[c.sh] Unknown argument for up: $1 (choose staff|admin|superadmin|user)" >&2
+        usage
+        exit 1
+        ;;
+    esac
+    shift
+  done
+
+  if [[ "$cas_role" == "user" ]]; then
+    echo "[c.sh] Mapping role 'user' -> 'staff'"
+    cas_role="staff"
+  fi
+  case "$cas_role" in
+    staff | admin | superadmin) ;;
+    *)
+      echo "[c.sh] Invalid role: $cas_role (choose staff, admin, superadmin, or user)" >&2
+      exit 1
+      ;;
+  esac
+
   if [[ ! -f "$CLINIC_DEV_STACK/compose.yml" ]]; then
     echo "[c.sh] Missing $CLINIC_DEV_STACK/compose.yml" >&2
     exit 1
   fi
-  echo "[c.sh] Starting all clinic-dev containers in $CLINIC_DEV_STACK..."
+  echo "[c.sh] Starting all clinic-dev containers (fake-cas role: $cas_role)..."
   (
     cd "$CLINIC_DEV_STACK"
-    podman-compose -f compose.yml up -d db redis rustfs napcat fake-cas fake-dingtalk
+    export CAS_ROLE="$cas_role"
+    podman-compose -f compose.yml up -d db redis rustfs napcat fake-dingtalk
+    podman-compose -f compose.yml up -d --no-deps --force-recreate fake-cas
     for _ in $(seq 1 30); do
       if curl -fsS http://127.0.0.1:9000/health/ready >/dev/null 2>&1; then
         break
@@ -54,6 +102,8 @@ if (($# == 1)) && [[ "$1" == "up" ]]; then
     done
     podman-compose -f compose.yml up -d message-gateway backend admin-frontend
   )
+  sleep 1
+  echo "[c.sh] fake-cas: $(podman logs --tail 1 clinic-dev_fake-cas_1 2>&1 || true)"
   echo "[c.sh] Waiting for clinic-dev app health checks..."
   for url in "http://127.0.0.1:8081/healthz" "http://127.0.0.1:8080/healthz" "http://127.0.0.1:5173/"; do
     ok=0
