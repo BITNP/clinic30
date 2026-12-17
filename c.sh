@@ -7,14 +7,21 @@ source "$script_dir/env.sh"
 
 REGISTRY_HOST="${FORGEJO_REGISTRY:-git.tryst.online}"
 REGISTRY_OWNER="${FORGEJO_OWNER:-potato}"
+CLINIC_DEV_STACK="${CLINIC_DEV_STACK:-$HOME/stacks/clinic-dev}"
 export REGISTRY_AUTH_FILE="${REGISTRY_AUTH_FILE:-$HOME/.config/containers/auth.json}"
 
 usage() {
   cat >&2 <<EOF
-Usage: $0 [--dry-run] [--no-restart] <b|f|m> [tag]
-  b  clinic-backend           (${REGISTRY_HOST}/${REGISTRY_OWNER}/clinic-backend:<tag>)
-  f  clinic_admin_frontend    (${REGISTRY_HOST}/${REGISTRY_OWNER}/clinic_admin_frontend:<tag>)
-  m  message-gateway          (${REGISTRY_HOST}/${REGISTRY_OWNER}/message-gateway:<tag>)
+Usage:
+  $0 up                                    Start all clinic-dev containers on fedora-dev
+  $0 [--dry-run] [--no-restart] <b|f|m|all> [tag]
+                                           Promote verified Forgejo image(s) to BITNP production
+
+Service flags:
+  b    clinic-backend           (${REGISTRY_HOST}/${REGISTRY_OWNER}/clinic-backend:<tag>)
+  f    clinic_admin_frontend    (${REGISTRY_HOST}/${REGISTRY_OWNER}/clinic_admin_frontend:<tag>)
+  m    message-gateway          (${REGISTRY_HOST}/${REGISTRY_OWNER}/message-gateway:<tag>)
+  all  shorthand for bfm
 
 Options:
   --dry-run     Print promotion plan and verify source images without touching BITNP server
@@ -22,11 +29,51 @@ Options:
   -h, --help    Show this help
 
 Examples:
+  $0 up               # start all clinic-dev containers on dev and check health
   $0 bf               # promote :dev backend and frontend to BITNP production
+  $0 all              # promote :dev backend, frontend, and message-gateway to BITNP
   $0 b cd8ec12        # promote a specific tested commit SHA for backend
-  $0 --dry-run bfm    # preview promoting backend, frontend, and message-gateway
+  $0 --dry-run all    # preview promoting all services
 EOF
 }
+
+if (($# == 1)) && [[ "$1" == "up" ]]; then
+  if [[ ! -f "$CLINIC_DEV_STACK/compose.yml" ]]; then
+    echo "[c.sh] Missing $CLINIC_DEV_STACK/compose.yml" >&2
+    exit 1
+  fi
+  echo "[c.sh] Starting all clinic-dev containers in $CLINIC_DEV_STACK..."
+  (
+    cd "$CLINIC_DEV_STACK"
+    podman-compose -f compose.yml up -d db redis rustfs napcat fake-cas fake-dingtalk
+    for _ in $(seq 1 30); do
+      if curl -fsS http://127.0.0.1:9000/health/ready >/dev/null 2>&1; then
+        break
+      fi
+      sleep 1
+    done
+    podman-compose -f compose.yml up -d message-gateway backend admin-frontend
+  )
+  echo "[c.sh] Waiting for clinic-dev app health checks..."
+  for url in "http://127.0.0.1:8081/healthz" "http://127.0.0.1:8080/healthz" "http://127.0.0.1:5173/"; do
+    ok=0
+    for _ in $(seq 1 30); do
+      if curl -fsS --max-time 2 "$url" >/dev/null 2>&1; then
+        ok=1
+        break
+      fi
+      sleep 1
+    done
+    if ((ok)); then
+      echo "  OK  $url"
+    else
+      echo "  FAIL $url" >&2
+      exit 1
+    fi
+  done
+  podman ps --filter "name=clinic-dev_" --format "table {{.Names}}\t{{.Status}}\t{{.Ports}}"
+  exit 0
+fi
 
 dry_run=0
 no_restart=0
@@ -63,6 +110,9 @@ fi
 
 flags="${positional[0]}"
 tag="${positional[1]:-dev}"
+if [[ "$flags" == "all" ]]; then
+  flags="bfm"
+fi
 
 want_m=0
 want_b=0
@@ -137,12 +187,13 @@ for i in "${!src_images[@]}"; do
   podman tag "$src" "$dst"
 done
 
-# 2. Open a single multiplexed SSH connection (one passphrase prompt)
+# 2. Open a single multiplexed SSH connection
 ctrl_dir=$(mktemp -d)
 ctrl_sock="$ctrl_dir/ssh.sock"
 ssh_opts=(
   -i "$SERVER_KEY"
   -p "$SERVER_PORT"
+  -o IdentitiesOnly=yes
   -o ControlMaster=auto
   -o "ControlPath=$ctrl_sock"
   -o ControlPersist=120
